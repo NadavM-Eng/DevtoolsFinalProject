@@ -1,0 +1,208 @@
+name: devtools-final-project
+
+services:
+  mysql-db:
+    image: mysql:latest
+    container_name: mysql-db
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: drupal
+      MYSQL_USER: drupaluser
+      MYSQL_PASSWORD: devpass2026
+      MYSQL_ROOT_PASSWORD: my-secret-pw
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    networks:
+      - devtools-net
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - mysqladmin ping --host=127.0.0.1 --user=root --password="$$MYSQL_ROOT_PASSWORD" --silent
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  drupal-init:
+    image: drupal:latest
+    container_name: drupal-init
+    restart: "no"
+    environment:
+      COMPOSER_ALLOW_SUPERUSER: "1"
+      DRUSH: /opt/drupal/vendor/bin/drush
+      SITE_NAME: The site of Alice Raines, Nadav Maharer and Tomer Lanker
+      SITE_MAIL: admin@example.com
+      ADMIN_NAME: demoadmin
+      ADMIN_PASSWORD: secretpass
+    entrypoint:
+      - /bin/sh
+      - -ec
+    command:
+      - |
+        echo "[init] Preparing Drush..."
+        if [ ! -x "$$DRUSH" ]; then
+          composer --working-dir=/opt/drupal require \
+            --no-interaction \
+            drush/drush
+        fi
+
+        if ! "$$DRUSH" --root=/opt/drupal/web status --field=bootstrap 2>/dev/null | grep -q "Successful"; then
+          echo "[init] Installing Drupal..."
+          "$$DRUSH" --root=/opt/drupal/web site:install standard \
+            --yes \
+            --db-url="mysql://drupaluser:devpass2026@mysql-db:3306/drupal" \
+            --site-name="$$SITE_NAME" \
+            --site-mail="$$SITE_MAIL" \
+            --account-name="$$ADMIN_NAME" \
+            --account-pass="$$ADMIN_PASSWORD" \
+            --account-mail="$$SITE_MAIL"
+        else
+          echo "[init] Existing Drupal installation found."
+        fi
+
+        echo "[init] Creating the required content model, users, and terms..."
+        "$$DRUSH" --root=/opt/drupal/web php:eval '
+          use Drupal\field\Entity\FieldConfig;
+          use Drupal\field\Entity\FieldStorageConfig;
+          use Drupal\node\Entity\Node;
+          use Drupal\node\Entity\NodeType;
+          use Drupal\user\Entity\User;
+
+          if (!NodeType::load("term")) {
+            NodeType::create([
+              "type" => "term",
+              "name" => "Term",
+              "description" => "A development-tools course term and its definition.",
+            ])->save();
+          }
+
+          if (!FieldStorageConfig::loadByName("node", "field_definition")) {
+            FieldStorageConfig::create([
+              "field_name" => "field_definition",
+              "entity_type" => "node",
+              "type" => "text_long",
+              "cardinality" => 1,
+            ])->save();
+          }
+
+          if (!FieldConfig::loadByName("node", "term", "field_definition")) {
+            FieldConfig::create([
+              "field_name" => "field_definition",
+              "entity_type" => "node",
+              "bundle" => "term",
+              "label" => "Definition",
+              "required" => TRUE,
+            ])->save();
+          }
+
+          \Drupal::service("entity_display.repository")
+            ->getFormDisplay("node", "term", "default")
+            ->setComponent("title", ["type" => "string_textfield", "weight" => 0])
+            ->setComponent("field_definition", ["type" => "text_textarea", "weight" => 1])
+            ->save();
+
+          \Drupal::service("entity_display.repository")
+            ->getViewDisplay("node", "term", "default")
+            ->setComponent("field_definition", ["type" => "text_default", "label" => "above", "weight" => 0])
+            ->save();
+
+          $$users = [
+            "alice" => "alice@example.com",
+            "nadav" => "nadav@example.com",
+            "tomer" => "tomer@example.com",
+          ];
+          $$user_storage = \Drupal::entityTypeManager()->getStorage("user");
+          foreach ($$users as $$username => $$mail) {
+            $$existing = $$user_storage->getQuery()
+              ->accessCheck(FALSE)
+              ->condition("name", $$username)
+              ->range(0, 1)
+              ->execute();
+            if (!$$existing) {
+              User::create([
+                "name" => $$username,
+                "mail" => $$mail,
+                "pass" => "secretpass",
+                "status" => 1,
+              ])->save();
+            }
+          }
+
+          $$terms = [
+            "Docker Container" => "A lightweight and isolated runtime environment that packages an application with the libraries and configuration it needs. Containers share the host operating-system kernel while keeping application processes and files separated.",
+            "API" => "An Application Programming Interface is a defined contract that allows software components to communicate. It describes the available operations, required inputs, returned outputs, and error behavior.",
+            "Git Branch" => "A movable reference to a line of Git development. Branches let contributors work on features or fixes independently before reviewing and merging their commits into another branch.",
+            "Git Commit" => "An immutable Git snapshot that records a set of repository changes together with metadata such as its author, creation time, message, and parent commit.",
+            "Unit Testing" => "A testing technique that verifies small units of behavior in isolation. Fast and repeatable unit tests help detect regressions and provide confidence when code is changed.",
+          ];
+          $$node_storage = \Drupal::entityTypeManager()->getStorage("node");
+          foreach ($$terms as $$title => $$definition) {
+            $$existing = $$node_storage->getQuery()
+              ->accessCheck(FALSE)
+              ->condition("type", "term")
+              ->condition("title", $$title)
+              ->range(0, 1)
+              ->execute();
+            if (!$$existing) {
+              Node::create([
+                "type" => "term",
+                "title" => $$title,
+                "field_definition" => [
+                  "value" => $$definition,
+                  "format" => "basic_html",
+                ],
+                "status" => 1,
+                "uid" => 1,
+              ])->save();
+            }
+          }
+        '
+
+        "$$DRUSH" --root=/opt/drupal/web cache:rebuild
+        chown -R www-data:www-data /var/www/html/sites
+        echo "[init] Drupal initialization completed successfully."
+    volumes:
+      - drupal-sites:/var/www/html/sites
+      - drupal-vendor:/opt/drupal/vendor
+    networks:
+      - devtools-net
+    depends_on:
+      mysql-db:
+        condition: service_healthy
+
+  drupal-site:
+    image: drupal:latest
+    container_name: drupal-site
+    restart: unless-stopped
+    ports:
+      - "8080:80"
+    volumes:
+      - drupal-sites:/var/www/html/sites
+    networks:
+      - devtools-net
+    depends_on:
+      drupal-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - "php -r 'exit(@file_get_contents(\"http://127.0.0.1/\") === false ? 1 : 0);'"
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 15s
+
+networks:
+  devtools-net:
+    name: devtools-net
+    driver: bridge
+
+volumes:
+  mysql-data:
+    name: devtools-mysql-data
+  drupal-sites:
+    name: devtools-drupal-sites
+  drupal-vendor:
+    name: devtools-drupal-vendor
