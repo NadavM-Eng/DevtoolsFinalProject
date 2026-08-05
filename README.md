@@ -110,8 +110,8 @@ official assignment workflow should still be demonstrated on Linux.
 setup.sh pulls the official images and uses docker-compose.yml to create the
 network, volumes, MySQL service, one-time Drupal initializer, and Drupal web
 service. The initializer automatically installs Drupal, creates the site
-configuration, creates team accounts, and adds the initial course terms. The
-script is idempotent and can be run again safely.
+configuration, creates team accounts, and imports the 46 supplied course terms
+with their definitions. The script is idempotent and can be run again safely.
 
 ## Drupal configuration
 
@@ -139,13 +139,8 @@ or production service.
 ## Content
 
 Drupal contains a custom Term content type with a required long-text Definition
-field. The initial published terms are:
-
-- Docker Container
-- API
-- Git Branch
-- Git Commit
-- Unit Testing
+field. The initializer imports all 46 terms and definitions supplied in the
+course glossary, without the Moodle author, date, or category metadata.
 
 The Compose initializer checks for existing users and nodes before creating
 them, so rerunning setup.sh does not duplicate content.
@@ -196,7 +191,7 @@ healthy response.
    - The expected site title appears.
    - demoadmin can log in.
    - The three team accounts exist.
-   - The Term content type and all five terms exist.
+   - The Term content type and all 46 imported terms exist.
 
 ## Remove the project
 
@@ -244,7 +239,7 @@ The following workflow was tested successfully:
 1. Fresh automated Drupal and MySQL setup.
 2. HTTP 200 response on port 8080.
 3. Verification of the administrator and three team accounts.
-4. Verification of the Term content type and five published terms.
+4. Verification of the Term content type, 46 imported terms, and definitions.
 5. Database and Drupal-files backup with valid SHA-256 checksums.
 6. Complete cleanup of project containers, images, network, and volumes.
 7. Restoration from only the committed backup artifacts.
